@@ -8,7 +8,7 @@
 #import <CommonCrypto/CommonDigest.h>
 #import <PhotosUI/PhotosUI.h>
 
-static NSString *CCCVersion = @"0.2.0";
+static NSString *CCCVersion = @"0.2.1";
 static NSString *gCurrentSongKey = nil;
 static NSDictionary *gLastInfo = nil;
 static BOOL gApplying = NO;
@@ -197,10 +197,10 @@ static void CCCWalk(UIView *view, UIWindow *win, NSInteger depth, NSInteger *vis
     if (!view || depth > 30 || *visited > 1500) return;
     *visited += 1;
     CGSize size = view.bounds.size;
-    if (size.width > 280 && size.width < win.bounds.size.width - 20 && fabs(size.width - size.height) < 6 && view != gOverlay) {
+    if (size.width > 280 && view != gOverlay) {
         CGRect box = [view convertRect:view.bounds toView:nil];
-        if (box.origin.y > 80 && box.origin.y < 200 && box.origin.x > 8 && box.origin.x < 60 &&
-            box.size.width > gBestBox.size.width) {
+        if (box.origin.y > 60 && box.origin.y < 220 && box.origin.x > 0 && box.origin.x < 80 &&
+            box.size.height > 200 && box.size.width > gBestBox.size.width) {
             gBestBox = box;
             gBestWindow = view.window;
         }
@@ -252,7 +252,7 @@ static void CCCSweep(void) {
     NSInteger visited = 0;
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
         if (![scene isKindOfClass:UIWindowScene.class]) continue;
-        for (UIWindow *w in ((UIWindowScene *)scene).windows) CCCWalk(w, w, 0, &visited);
+        for (UIWindow *w in ((UIWindowScene *)scene).windows) { visited = 0; CCCWalk(w, w, 0, &visited); }
     }
     if (gBestBox.size.width < 280) { gOverlay.hidden = YES; return; }
     if (!gOverlay) {
@@ -265,7 +265,8 @@ static void CCCSweep(void) {
     UIWindow *host = gBestWindow ?: win;
     if (gOverlay.superview != host) [host addSubview:gOverlay];
     gOverlay.image = gSweepCustom;
-    gOverlay.frame = gBestBox;
+    CGFloat side = host.bounds.size.width - 48;
+    gOverlay.frame = CGRectMake(24, 118, side, side);
     gOverlay.hidden = NO;
     [host bringSubviewToFront:gOverlay];
     static NSString *lastLogKey = nil;
@@ -291,7 +292,7 @@ static void ccc_shelf_viewWillAppear(id self, SEL _cmd, BOOL animated) {
         Class rowClass = NSClassFromString(@"CodaShelfRow");
         if (!rowClass) return;
         id row = [[rowClass alloc] init];
-        [row setValue:@"自定义封面  v0.2.0" forKey:@"title"];
+        [row setValue:@"自定义封面  v0.2.1" forKey:@"title"];
         [row setValue:@"长按播放页封面，或点这里更换当前歌曲封面" forKey:@"detail"];
         [row setValue:@"garynana/coda-custom-cover" forKey:@"repoKey"];
         NSMutableArray *newSections = [sections mutableCopy];
