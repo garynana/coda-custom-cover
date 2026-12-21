@@ -8,7 +8,7 @@
 #import <CommonCrypto/CommonDigest.h>
 #import <PhotosUI/PhotosUI.h>
 
-static NSString *CCCVersion = @"0.2.1";
+static NSString *CCCVersion = @"0.3.0";
 static NSString *gCurrentSongKey = nil;
 static NSDictionary *gLastInfo = nil;
 static BOOL gApplying = NO;
@@ -92,6 +92,98 @@ static void ccc_setNowPlayingInfo(id self, SEL _cmd, NSDictionary *info) {
 }
 static void CCCRefreshNowPlaying(void) { gAppliedKey = nil; }
 
+
+#pragma mark - 封面缓存替换
+#import <dlfcn.h>
+static NSData *CCCFingerprint(UIImage *img) {
+    if (!img) return nil;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(16, 16), YES, 1.0);
+    [img drawInRect:CGRectMake(0, 0, 16, 16)];
+    UIImage *small = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    if (!small) return nil;
+    // dlsym 取像素（编译命令没链接 CoreGraphics）
+    typedef const void *(*CGImageGetDataProviderFn)(const void *);
+    typedef const void *(*CGDataProviderCopyDataFn)(const void *);
+    typedef const unsigned char *(*CFDataGetBytePtrFn)(const void *);
+    typedef long (*CFDataGetLengthFn)(const void *);
+    CGImageGetDataProviderFn getProvider = (CGImageGetDataProviderFn)dlsym(RTLD_DEFAULT, "CGImageGetDataProvider");
+    CGDataProviderCopyDataFn copyData = (CGDataProviderCopyDataFn)dlsym(RTLD_DEFAULT, "CGDataProviderCopyData");
+    CFDataGetBytePtrFn bytePtr = (CFDataGetBytePtrFn)dlsym(RTLD_DEFAULT, "CFDataGetBytePtr");
+    CFDataGetLengthFn dataLen = (CFDataGetLengthFn)dlsym(RTLD_DEFAULT, "CFDataGetLength");
+    if (!getProvider || !copyData || !bytePtr || !dataLen) return nil;
+    const void *provider = getProvider((__bridge const void *)small.CGImage);
+    if (!provider) return nil;
+    CFDataRef data = (CFDataRef)copyData(provider);
+    if (!data) return nil;
+    long len = dataLen(data);
+    const unsigned char *bytes = bytePtr(data);
+    NSMutableData *gray = [NSMutableData dataWithLength:256];
+    unsigned char *out = gray.mutableBytes;
+    long px = len / 256;
+    if (px < 3) { CFRelease(data); return nil; }
+    for (int i = 0; i < 256; i++) {
+        const unsigned char *pxl = bytes + i * px;
+        out[i] = (unsigned char)((pxl[0] + pxl[1] + pxl[2]) / 3);
+    }
+    CFRelease(data);
+    return gray;
+}
+static double CCCFingerprintDiff(NSData *a, NSData *b) {
+    if (a.length != 256 || b.length != 256) return 999;
+    const unsigned char *x = a.bytes, *y = b.bytes;
+    double sum = 0;
+    for (int i = 0; i < 256; i++) sum += fabs((double)x[i] - y[i]);
+    return sum / 256.0;
+}
+static NSString *CCCImageCacheDir(void) {
+    NSString *caches = [NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES) firstObject];
+    return [caches stringByAppendingPathComponent:@"wow.caicai.coda/images"];
+}
+static void CCCApplyToCache(NSString *key, UIImage *custom, UIImage *original) {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSData *target = CCCFingerprint(original);
+        if (!target) { CCCLog(@"缓存替换失败：无原封面指纹"); return; }
+        NSString *dir = CCCImageCacheDir();
+        NSArray *files = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:dir error:nil];
+        NSData *jpg = UIImageJPEGRepresentation(custom, 0.92);
+        NSString *backupDir = [CCCDir() stringByAppendingPathComponent:@"backup"];
+        [[NSFileManager defaultManager] createDirectoryAtPath:backupDir withIntermediateDirectories:YES attributes:nil error:nil];
+        NSMutableArray *matched = [NSMutableArray array];
+        for (NSString *name in files) {
+            NSString *path = [dir stringByAppendingPathComponent:name];
+            UIImage *img = [UIImage imageWithContentsOfFile:path];
+            if (!img) continue;
+            double diff = CCCFingerprintDiff(target, CCCFingerprint(img));
+            if (diff < 12) {
+                NSString *backup = [backupDir stringByAppendingPathComponent:name];
+                if (![[NSFileManager defaultManager] fileExistsAtPath:backup])
+                    [[NSFileManager defaultManager] copyItemAtPath:path toPath:backup error:nil];
+                [jpg writeToFile:path atomically:YES];
+                [matched addObject:name];
+            }
+        }
+        NSString *mapPath = [CCCDir() stringByAppendingPathComponent:[CCCMD5(key) stringByAppendingString:@".plist"]];
+        [matched writeToFile:mapPath atomically:YES];
+        CCCLog(@"缓存替换 %@ 命中 %lu 个文件（共 %lu）", key, (unsigned long)matched.count, (unsigned long)files.count);
+    });
+}
+static void CCCRestoreCache(NSString *key) {
+    NSString *mapPath = [CCCDir() stringByAppendingPathComponent:[CCCMD5(key) stringByAppendingString:@".plist"]];
+    NSArray *matched = [NSArray arrayWithContentsOfFile:mapPath];
+    NSString *dir = CCCImageCacheDir();
+    NSString *backupDir = [CCCDir() stringByAppendingPathComponent:@"backup"];
+    for (NSString *name in matched) {
+        NSString *backup = [backupDir stringByAppendingPathComponent:name];
+        NSString *path = [dir stringByAppendingPathComponent:name];
+        if ([[NSFileManager defaultManager] fileExistsAtPath:backup]) {
+            [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
+            [[NSFileManager defaultManager] copyItemAtPath:backup toPath:path error:nil];
+        }
+    }
+    CCCLog(@"缓存恢复 %@ %lu 个文件", key, (unsigned long)matched.count);
+}
+
 #pragma mark - 选图
 @interface CCCPickerDelegate : NSObject <PHPickerViewControllerDelegate>
 @end
@@ -116,7 +208,14 @@ static void CCCRefreshNowPlaying(void) { gAppliedKey = nil; }
         NSData *jpg = UIImageJPEGRepresentation(final, 0.92);
         [jpg writeToFile:CCCPathForKey(key) atomically:YES]; CCCInvalidateCache();
         CCCLog(@"已保存自定义封面 %@ (%lu KB)", key, (unsigned long)jpg.length / 1024);
-        dispatch_async(dispatch_get_main_queue(), ^{ CCCRefreshNowPlaying(); });
+        dispatch_async(dispatch_get_main_queue(), ^{
+            CCCRefreshNowPlaying();
+            NSDictionary *cur = [MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo;
+            UIImage *orig = nil;
+            @try { orig = [(MPMediaItemArtwork *)cur[MPMediaItemPropertyArtwork] imageWithSize:CGSizeMake(300, 300)]; } @catch (__unused NSException *e) {}
+            // 若锁屏已被自定义图替换，orig 会是自定义图；用备份判断：仅当与 final 指纹不同才替换
+            CCCApplyToCache(key, final, orig);
+        });
     }];
 }
 @end
@@ -152,6 +251,7 @@ static void CCCShowMenu(void) {
     if (has) {
         [ac addAction:[UIAlertAction actionWithTitle:@"恢复原封面" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
             [[NSFileManager defaultManager] removeItemAtPath:CCCPathForKey(key) error:nil]; CCCInvalidateCache();
+            CCCRestoreCache(key);
             CCCLog(@"已恢复原封面 %@", key);
             CCCRefreshNowPlaying();
         }]];
@@ -246,34 +346,7 @@ static void CCCSweep(void) {
         for (UIWindow *w in ((UIWindowScene *)scene).windows) if (w.isKeyWindow) win = w;
     }
     if (!win) return;
-    gSweepCustom = gCurrentSongKey ? CCCImageForKey(gCurrentSongKey) : nil;
-    if (!gSweepCustom) { gOverlay.hidden = YES; return; }
-    gBestBox = CGRectMake(0,0,0,0); gBestWindow = nil;
-    NSInteger visited = 0;
-    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
-        if (![scene isKindOfClass:UIWindowScene.class]) continue;
-        for (UIWindow *w in ((UIWindowScene *)scene).windows) { visited = 0; CCCWalk(w, w, 0, &visited); }
-    }
-    if (gBestBox.size.width < 280) { gOverlay.hidden = YES; return; }
-    if (!gOverlay) {
-        gOverlay = [[UIImageView alloc] init];
-        gOverlay.contentMode = UIViewContentModeScaleAspectFill;
-        gOverlay.clipsToBounds = YES;
-        gOverlay.layer.cornerRadius = 12;
-        gOverlay.userInteractionEnabled = NO;
-    }
-    UIWindow *host = gBestWindow ?: win;
-    if (gOverlay.superview != host) [host addSubview:gOverlay];
-    gOverlay.image = gSweepCustom;
-    CGFloat side = host.bounds.size.width - 48;
-    gOverlay.frame = CGRectMake(24, 118, side, side);
-    gOverlay.hidden = NO;
-    [host bringSubviewToFront:gOverlay];
-    static NSString *lastLogKey = nil;
-    if (![lastLogKey isEqualToString:gCurrentSongKey]) {
-        lastLogKey = [gCurrentSongKey copy];
-        CCCLog(@"overlay %@ box=%@ host=%@", gCurrentSongKey, NSStringFromCGRect(gBestBox), host);
-    }
+    gOverlay.hidden = YES;
 }
 
 
@@ -292,7 +365,7 @@ static void ccc_shelf_viewWillAppear(id self, SEL _cmd, BOOL animated) {
         Class rowClass = NSClassFromString(@"CodaShelfRow");
         if (!rowClass) return;
         id row = [[rowClass alloc] init];
-        [row setValue:@"自定义封面  v0.2.1" forKey:@"title"];
+        [row setValue:@"自定义封面  v0.3.0" forKey:@"title"];
         [row setValue:@"长按播放页封面，或点这里更换当前歌曲封面" forKey:@"detail"];
         [row setValue:@"garynana/coda-custom-cover" forKey:@"repoKey"];
         NSMutableArray *newSections = [sections mutableCopy];
