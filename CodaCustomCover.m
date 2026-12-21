@@ -8,7 +8,7 @@
 #import <CommonCrypto/CommonDigest.h>
 #import <PhotosUI/PhotosUI.h>
 
-static NSString *CCCVersion = @"0.1.0";
+static NSString *CCCVersion = @"0.1.1";
 static NSString *gCurrentSongKey = nil;
 static NSDictionary *gLastInfo = nil;
 static BOOL gApplying = NO;
@@ -33,11 +33,17 @@ static NSString *CCCPathForKey(NSString *key) {
     if (key.length == 0) return nil;
     return [CCCDir() stringByAppendingPathComponent:[CCCMD5(key) stringByAppendingString:@".jpg"]];
 }
+static NSString *gCachedKey = nil;
+static UIImage *gCachedImage = nil;
 static UIImage *CCCImageForKey(NSString *key) {
+    if (key.length == 0) return nil;
+    if ([gCachedKey isEqualToString:key]) return gCachedImage;
     NSString *p = CCCPathForKey(key);
-    if (!p || ![[NSFileManager defaultManager] fileExistsAtPath:p]) return nil;
-    return [UIImage imageWithContentsOfFile:p];
+    UIImage *img = (p && [[NSFileManager defaultManager] fileExistsAtPath:p]) ? [UIImage imageWithContentsOfFile:p] : nil;
+    gCachedKey = [key copy]; gCachedImage = img;
+    return img;
 }
+static void CCCInvalidateCache(void) { gCachedKey = nil; gCachedImage = nil; }
 static void CCCLog(NSString *fmt, ...) {
     va_list ap; va_start(ap, fmt);
     NSString *msg = [[NSString alloc] initWithFormat:fmt arguments:ap];
@@ -111,7 +117,7 @@ static void CCCRefreshNowPlaying(void) {
         UIImage *final = UIGraphicsGetImageFromCurrentImageContext();
         UIGraphicsEndImageContext();
         NSData *jpg = UIImageJPEGRepresentation(final, 0.92);
-        [jpg writeToFile:CCCPathForKey(key) atomically:YES];
+        [jpg writeToFile:CCCPathForKey(key) atomically:YES]; CCCInvalidateCache();
         CCCLog(@"已保存自定义封面 %@ (%lu KB)", key, (unsigned long)jpg.length / 1024);
         dispatch_async(dispatch_get_main_queue(), ^{ CCCRefreshNowPlaying(); });
     }];
@@ -148,7 +154,7 @@ static void CCCShowMenu(void) {
     }]];
     if (has) {
         [ac addAction:[UIAlertAction actionWithTitle:@"恢复原封面" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
-            [[NSFileManager defaultManager] removeItemAtPath:CCCPathForKey(key) error:nil];
+            [[NSFileManager defaultManager] removeItemAtPath:CCCPathForKey(key) error:nil]; CCCInvalidateCache();
             CCCLog(@"已恢复原封面 %@", key);
             CCCRefreshNowPlaying();
         }]];
@@ -170,13 +176,15 @@ static void CCCShowMenu(void) {
 static CCCGestureTarget *gGestureTarget = nil;
 
 #pragma mark - 巡检：挂长按 + 换播放页封面
+static UIImage *gSweepCustom = nil;
 static void CCCWalk(UIView *view, UIWindow *win, NSInteger depth, NSInteger *visited) {
     if (!view || depth > 40 || *visited > 3000) return;
     *visited += 1;
     CGRect box = [view convertRect:view.bounds toView:nil];
     // 「…」按钮：无障碍标签「更多操作」，尺寸约 40-44
-    if ([view.accessibilityLabel isEqualToString:@"更多操作"] &&
-        view.bounds.size.width >= 30 && view.bounds.size.width <= 60 &&
+    if (view.bounds.size.width >= 30 && view.bounds.size.width <= 60 &&
+        view.bounds.size.height >= 30 && view.bounds.size.height <= 60 &&
+        [view.accessibilityLabel isEqualToString:@"更多操作"] &&
         !objc_getAssociatedObject(view, kCCCGestureMark)) {
         if (!gGestureTarget) gGestureTarget = [[CCCGestureTarget alloc] init];
         UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:gGestureTarget action:@selector(cccLongPress:)];
@@ -186,7 +194,7 @@ static void CCCWalk(UIView *view, UIWindow *win, NSInteger depth, NSInteger *vis
         CCCLog(@"已给「…」按钮挂长按 frame=%@", NSStringFromCGRect(box));
     }
     // 播放页大封面：大尺寸近方形且 layer 有图
-    UIImage *custom = gCurrentSongKey ? CCCImageForKey(gCurrentSongKey) : nil;
+    UIImage *custom = gSweepCustom;
     if (custom && view.bounds.size.width > 200 &&
         fabs(view.bounds.size.width - view.bounds.size.height) < 4 &&
         box.origin.y < win.bounds.size.height * 0.6 &&
@@ -208,6 +216,7 @@ static void CCCSweep(void) {
         for (UIWindow *w in ((UIWindowScene *)scene).windows) if (w.isKeyWindow) win = w;
     }
     if (!win) return;
+    gSweepCustom = gCurrentSongKey ? CCCImageForKey(gCurrentSongKey) : nil;
     NSInteger visited = 0;
     CCCWalk(win, win, 0, &visited);
 }
@@ -219,7 +228,7 @@ static void CCCInit(void) {
         Method m = class_getInstanceMethod(MPNowPlayingInfoCenter.class, @selector(setNowPlayingInfo:));
         if (m) orig_setNowPlayingInfo = method_setImplementation(m, (IMP)ccc_setNowPlayingInfo);
         dispatch_async(dispatch_get_main_queue(), ^{
-            NSTimer *t = [NSTimer scheduledTimerWithTimeInterval:0.6 repeats:YES block:^(NSTimer *timer) {
+            NSTimer *t = [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *timer) {
                 @try { CCCSweep(); } @catch (__unused NSException *e) {}
             }];
             [NSRunLoop.mainRunLoop addTimer:t forMode:NSRunLoopCommonModes];
