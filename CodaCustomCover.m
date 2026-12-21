@@ -8,7 +8,7 @@
 #import <CommonCrypto/CommonDigest.h>
 #import <PhotosUI/PhotosUI.h>
 
-static NSString *CCCVersion = @"0.1.8";
+static NSString *CCCVersion = @"0.1.9";
 static NSString *gCurrentSongKey = nil;
 static NSDictionary *gLastInfo = nil;
 static BOOL gApplying = NO;
@@ -185,6 +185,7 @@ static CCCGestureTarget *gGestureTarget = nil;
 static UIImage *gSweepCustom = nil;
 static UIImageView *gOverlay = nil;
 static CGRect gBestBox;
+static UIWindow *gBestWindow = nil;
 static void CCCWalk(UIView *view, UIWindow *win, NSInteger depth, NSInteger *visited) {
     if (!view || depth > 30 || *visited > 1500) return;
     *visited += 1;
@@ -194,6 +195,7 @@ static void CCCWalk(UIView *view, UIWindow *win, NSInteger depth, NSInteger *vis
         if (box.origin.y > 60 && box.origin.y < win.bounds.size.height * 0.45 &&
             box.size.width > gBestBox.size.width) {
             gBestBox = box;
+            gBestWindow = view.window;
         }
     }
     for (UIView *child in view.subviews) CCCWalk(child, win, depth + 1, visited);
@@ -250,11 +252,17 @@ static void CCCSweep(void) {
         gOverlay.layer.cornerRadius = 12;
         gOverlay.userInteractionEnabled = NO;
     }
-    if (gOverlay.superview != win) [win addSubview:gOverlay];
+    UIWindow *host = gBestWindow ?: win;
+    if (gOverlay.superview != host) [host addSubview:gOverlay];
     gOverlay.image = gSweepCustom;
     gOverlay.frame = gBestBox;
     gOverlay.hidden = NO;
-    [win bringSubviewToFront:gOverlay];
+    [host bringSubviewToFront:gOverlay];
+    static NSString *lastLogKey = nil;
+    if (![lastLogKey isEqualToString:gCurrentSongKey]) {
+        lastLogKey = [gCurrentSongKey copy];
+        CCCLog(@"overlay %@ box=%@ host=%@", gCurrentSongKey, NSStringFromCGRect(gBestBox), host);
+    }
 }
 
 
@@ -273,7 +281,7 @@ static void ccc_shelf_viewWillAppear(id self, SEL _cmd, BOOL animated) {
         Class rowClass = NSClassFromString(@"CodaShelfRow");
         if (!rowClass) return;
         id row = [[rowClass alloc] init];
-        [row setValue:@"自定义封面  v0.1.8" forKey:@"title"];
+        [row setValue:@"自定义封面  v0.1.9" forKey:@"title"];
         [row setValue:@"长按播放页封面，或点这里更换当前歌曲封面" forKey:@"detail"];
         [row setValue:@"garynana/coda-custom-cover" forKey:@"repoKey"];
         NSMutableArray *newSections = [sections mutableCopy];
