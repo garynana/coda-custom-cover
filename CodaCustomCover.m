@@ -8,7 +8,7 @@
 #import <CommonCrypto/CommonDigest.h>
 #import <PhotosUI/PhotosUI.h>
 
-static NSString *CCCVersion = @"0.1.1";
+static NSString *CCCVersion = @"0.1.2";
 static NSString *gCurrentSongKey = nil;
 static NSDictionary *gLastInfo = nil;
 static BOOL gApplying = NO;
@@ -178,32 +178,29 @@ static CCCGestureTarget *gGestureTarget = nil;
 #pragma mark - 巡检：挂长按 + 换播放页封面
 static UIImage *gSweepCustom = nil;
 static void CCCWalk(UIView *view, UIWindow *win, NSInteger depth, NSInteger *visited) {
-    if (!view || depth > 40 || *visited > 3000) return;
+    if (!view || depth > 30 || *visited > 1500) return;
     *visited += 1;
-    CGRect box = [view convertRect:view.bounds toView:nil];
-    // 「…」按钮：无障碍标签「更多操作」，尺寸约 40-44
-    if (view.bounds.size.width >= 30 && view.bounds.size.width <= 60 &&
-        view.bounds.size.height >= 30 && view.bounds.size.height <= 60 &&
-        [view.accessibilityLabel isEqualToString:@"更多操作"] &&
+    CGSize size = view.bounds.size;
+    // 「…」按钮：右上角小尺寸 view（不用无障碍标签，避免触发 SwiftUI 无障碍树）
+    if (size.width >= 30 && size.width <= 60 && size.height >= 30 && size.height <= 60 &&
         !objc_getAssociatedObject(view, kCCCGestureMark)) {
-        if (!gGestureTarget) gGestureTarget = [[CCCGestureTarget alloc] init];
-        UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:gGestureTarget action:@selector(cccLongPress:)];
-        lp.minimumPressDuration = 0.45;
-        [view addGestureRecognizer:lp];
-        objc_setAssociatedObject(view, kCCCGestureMark, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        CCCLog(@"已给「…」按钮挂长按 frame=%@", NSStringFromCGRect(box));
+        CGRect box = [view convertRect:view.bounds toView:nil];
+        if (box.origin.x + box.size.width > win.bounds.size.width - 24 &&
+            box.origin.y > 30 && box.origin.y < 180) {
+            if (!gGestureTarget) gGestureTarget = [[CCCGestureTarget alloc] init];
+            UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:gGestureTarget action:@selector(cccLongPress:)];
+            lp.minimumPressDuration = 0.45;
+            [view addGestureRecognizer:lp];
+            objc_setAssociatedObject(view, kCCCGestureMark, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            CCCLog(@"已挂长按 frame=%@", NSStringFromCGRect(box));
+        }
     }
-    // 播放页大封面：大尺寸近方形且 layer 有图
-    UIImage *custom = gSweepCustom;
-    if (custom && view.bounds.size.width > 200 &&
-        fabs(view.bounds.size.width - view.bounds.size.height) < 4 &&
-        box.origin.y < win.bounds.size.height * 0.6 &&
-        view.layer.contents != nil) {
-        id cur = view.layer.contents;
-        if (cur != (id)custom.CGImage) {
-            view.layer.contents = (id)custom.CGImage;
+    // 播放页大封面
+    if (gSweepCustom && size.width > 200 && fabs(size.width - size.height) < 4 && view.layer.contents != nil) {
+        CGRect box = [view convertRect:view.bounds toView:nil];
+        if (box.origin.y < win.bounds.size.height * 0.6 && view.layer.contents != (id)gSweepCustom.CGImage) {
+            view.layer.contents = (id)gSweepCustom.CGImage;
             view.layer.contentsGravity = @"resizeAspectFill";
-            objc_setAssociatedObject(view, kCCCReplacedMark, gCurrentSongKey, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
     }
     for (UIView *child in view.subviews) CCCWalk(child, win, depth + 1, visited);
