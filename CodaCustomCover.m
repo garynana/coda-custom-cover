@@ -8,7 +8,7 @@
 #import <CommonCrypto/CommonDigest.h>
 #import <PhotosUI/PhotosUI.h>
 
-static NSString *CCCVersion = @"0.1.7";
+static NSString *CCCVersion = @"0.1.8";
 static NSString *gCurrentSongKey = nil;
 static NSDictionary *gLastInfo = nil;
 static BOOL gApplying = NO;
@@ -183,16 +183,17 @@ static CCCGestureTarget *gGestureTarget = nil;
 
 #pragma mark - 巡检：挂长按 + 换播放页封面
 static UIImage *gSweepCustom = nil;
+static UIImageView *gOverlay = nil;
+static CGRect gBestBox = CGRectZero;
 static void CCCWalk(UIView *view, UIWindow *win, NSInteger depth, NSInteger *visited) {
     if (!view || depth > 30 || *visited > 1500) return;
     *visited += 1;
     CGSize size = view.bounds.size;
-    if (size.width > 200 && fabs(size.width - size.height) < 4 && view.layer.contents != nil &&
-        view.layer.contents != (id)gSweepCustom.CGImage) {
+    if (size.width > 240 && fabs(size.width - size.height) < 6 && view != gOverlay) {
         CGRect box = [view convertRect:view.bounds toView:nil];
-        if (box.origin.y < win.bounds.size.height * 0.6) {
-            view.layer.contents = (id)gSweepCustom.CGImage;
-            view.layer.contentsGravity = @"resizeAspectFill";
+        if (box.origin.y > 60 && box.origin.y < win.bounds.size.height * 0.45 &&
+            box.size.width > gBestBox.size.width) {
+            gBestBox = box;
         }
     }
     for (UIView *child in view.subviews) CCCWalk(child, win, depth + 1, visited);
@@ -237,9 +238,23 @@ static void CCCSweep(void) {
     }
     if (!win) return;
     gSweepCustom = gCurrentSongKey ? CCCImageForKey(gCurrentSongKey) : nil;
-    if (!gSweepCustom) return;
+    if (!gSweepCustom) { gOverlay.hidden = YES; return; }
+    gBestBox = CGRectZero;
     NSInteger visited = 0;
     CCCWalk(win, win, 0, &visited);
+    if (gBestBox.size.width < 240) { gOverlay.hidden = YES; return; }
+    if (!gOverlay) {
+        gOverlay = [[UIImageView alloc] init];
+        gOverlay.contentMode = UIViewContentModeScaleAspectFill;
+        gOverlay.clipsToBounds = YES;
+        gOverlay.layer.cornerRadius = 12;
+        gOverlay.userInteractionEnabled = NO;
+    }
+    if (gOverlay.superview != win) [win addSubview:gOverlay];
+    gOverlay.image = gSweepCustom;
+    gOverlay.frame = gBestBox;
+    gOverlay.hidden = NO;
+    [win bringSubviewToFront:gOverlay];
 }
 
 
@@ -258,7 +273,7 @@ static void ccc_shelf_viewWillAppear(id self, SEL _cmd, BOOL animated) {
         Class rowClass = NSClassFromString(@"CodaShelfRow");
         if (!rowClass) return;
         id row = [[rowClass alloc] init];
-        [row setValue:@"自定义封面  v0.1.7" forKey:@"title"];
+        [row setValue:@"自定义封面  v0.1.8" forKey:@"title"];
         [row setValue:@"长按播放页封面，或点这里更换当前歌曲封面" forKey:@"detail"];
         [row setValue:@"garynana/coda-custom-cover" forKey:@"repoKey"];
         NSMutableArray *newSections = [sections mutableCopy];
