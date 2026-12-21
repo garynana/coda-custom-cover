@@ -184,7 +184,7 @@ static CCCGestureTarget *gGestureTarget = nil;
 #pragma mark - 巡检：挂长按 + 换播放页封面
 static UIImage *gSweepCustom = nil;
 static UIImageView *gOverlay = nil;
-static CGRect gBestBox = CGRectZero;
+static CGRect gBestBox = CGRectMake(0,0,0,0);
 static void CCCWalk(UIView *view, UIWindow *win, NSInteger depth, NSInteger *visited) {
     if (!view || depth > 30 || *visited > 1500) return;
     *visited += 1;
@@ -239,7 +239,7 @@ static void CCCSweep(void) {
     if (!win) return;
     gSweepCustom = gCurrentSongKey ? CCCImageForKey(gCurrentSongKey) : nil;
     if (!gSweepCustom) { gOverlay.hidden = YES; return; }
-    gBestBox = CGRectZero;
+    gBestBox = CGRectMake(0,0,0,0);
     NSInteger visited = 0;
     CCCWalk(win, win, 0, &visited);
     if (gBestBox.size.width < 240) { gOverlay.hidden = YES; return; }
