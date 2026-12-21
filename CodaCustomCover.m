@@ -184,7 +184,7 @@ static CCCGestureTarget *gGestureTarget = nil;
 #pragma mark - 巡检：挂长按 + 换播放页封面
 static UIImage *gSweepCustom = nil;
 static UIImageView *gOverlay = nil;
-static CGRect gBestBox = CGRectMake(0,0,0,0);
+static CGRect gBestBox;
 static void CCCWalk(UIView *view, UIWindow *win, NSInteger depth, NSInteger *visited) {
     if (!view || depth > 30 || *visited > 1500) return;
     *visited += 1;
