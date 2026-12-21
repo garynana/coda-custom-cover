@@ -8,7 +8,7 @@
 #import <CommonCrypto/CommonDigest.h>
 #import <PhotosUI/PhotosUI.h>
 
-static NSString *CCCVersion = @"0.1.2";
+static NSString *CCCVersion = @"0.1.3";
 static NSString *gCurrentSongKey = nil;
 static NSDictionary *gLastInfo = nil;
 static BOOL gApplying = NO;
@@ -170,7 +170,11 @@ static void CCCShowMenu(void) {
 @end
 @implementation CCCGestureTarget
 - (void)cccLongPress:(UILongPressGestureRecognizer *)g {
-    if (g.state == UIGestureRecognizerStateBegan) CCCShowMenu();
+    if (g.state != UIGestureRecognizerStateBegan) return;
+    CGPoint pt = [g locationInView:g.view];
+    CGFloat w = g.view.bounds.size.width;
+    // 只认右上角「…」区域
+    if (pt.x > w - 84 && pt.y > 36 && pt.y < 170) CCCShowMenu();
 }
 @end
 static CCCGestureTarget *gGestureTarget = nil;
@@ -181,24 +185,10 @@ static void CCCWalk(UIView *view, UIWindow *win, NSInteger depth, NSInteger *vis
     if (!view || depth > 30 || *visited > 1500) return;
     *visited += 1;
     CGSize size = view.bounds.size;
-    // 「…」按钮：右上角小尺寸 view（不用无障碍标签，避免触发 SwiftUI 无障碍树）
-    if (size.width >= 30 && size.width <= 60 && size.height >= 30 && size.height <= 60 &&
-        !objc_getAssociatedObject(view, kCCCGestureMark)) {
+    if (size.width > 200 && fabs(size.width - size.height) < 4 && view.layer.contents != nil &&
+        view.layer.contents != (id)gSweepCustom.CGImage) {
         CGRect box = [view convertRect:view.bounds toView:nil];
-        if (box.origin.x + box.size.width > win.bounds.size.width - 24 &&
-            box.origin.y > 30 && box.origin.y < 180) {
-            if (!gGestureTarget) gGestureTarget = [[CCCGestureTarget alloc] init];
-            UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:gGestureTarget action:@selector(cccLongPress:)];
-            lp.minimumPressDuration = 0.45;
-            [view addGestureRecognizer:lp];
-            objc_setAssociatedObject(view, kCCCGestureMark, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            CCCLog(@"已挂长按 frame=%@", NSStringFromCGRect(box));
-        }
-    }
-    // 播放页大封面
-    if (gSweepCustom && size.width > 200 && fabs(size.width - size.height) < 4 && view.layer.contents != nil) {
-        CGRect box = [view convertRect:view.bounds toView:nil];
-        if (box.origin.y < win.bounds.size.height * 0.6 && view.layer.contents != (id)gSweepCustom.CGImage) {
+        if (box.origin.y < win.bounds.size.height * 0.6) {
             view.layer.contents = (id)gSweepCustom.CGImage;
             view.layer.contentsGravity = @"resizeAspectFill";
         }
@@ -214,6 +204,7 @@ static void CCCSweep(void) {
     }
     if (!win) return;
     gSweepCustom = gCurrentSongKey ? CCCImageForKey(gCurrentSongKey) : nil;
+    if (!gSweepCustom) return;
     NSInteger visited = 0;
     CCCWalk(win, win, 0, &visited);
 }
@@ -225,6 +216,26 @@ static void CCCInit(void) {
         Method m = class_getInstanceMethod(MPNowPlayingInfoCenter.class, @selector(setNowPlayingInfo:));
         if (m) orig_setNowPlayingInfo = method_setImplementation(m, (IMP)ccc_setNowPlayingInfo);
         dispatch_async(dispatch_get_main_queue(), ^{
+            // 长按手势挂在 window 上一次，不巡检找按钮
+            for (int i = 0; i < 5; i++) {
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((1 + i * 2) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                    static BOOL installed = NO;
+                    if (installed) return;
+                    UIWindow *win = nil;
+                    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+                        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+                        for (UIWindow *w in ((UIWindowScene *)scene).windows) if (w.isKeyWindow) win = w;
+                    }
+                    if (!win) return;
+                    if (!gGestureTarget) gGestureTarget = [[CCCGestureTarget alloc] init];
+                    UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:gGestureTarget action:@selector(cccLongPress:)];
+                    lp.minimumPressDuration = 0.45;
+                    lp.cancelsTouchesInView = NO;
+                    [win addGestureRecognizer:lp];
+                    installed = YES;
+                    CCCLog(@"长按手势已挂到 window");
+                });
+            }
             NSTimer *t = [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *timer) {
                 @try { CCCSweep(); } @catch (__unused NSException *e) {}
             }];
