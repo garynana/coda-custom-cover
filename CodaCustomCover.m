@@ -8,7 +8,7 @@
 #import <CommonCrypto/CommonDigest.h>
 #import <PhotosUI/PhotosUI.h>
 
-static NSString *CCCVersion = @"0.1.9";
+static NSString *CCCVersion = @"0.2.0";
 static NSString *gCurrentSongKey = nil;
 static NSDictionary *gLastInfo = nil;
 static BOOL gApplying = NO;
@@ -156,6 +156,13 @@ static void CCCShowMenu(void) {
             CCCRefreshNowPlaying();
         }]];
     }
+    [ac addAction:[UIAlertAction actionWithTitle:@"导出日志" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
+        NSString *path = [docs stringByAppendingPathComponent:@"CodaCustomCoverLog.txt"];
+        NSString *text = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] ?: @"无日志";
+        UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[text] applicationActivities:nil];
+        [CCCTopVC() presentViewController:share animated:YES completion:nil];
+    }]];
     [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     UIViewController *top = CCCTopVC();
     if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad) {
@@ -190,9 +197,9 @@ static void CCCWalk(UIView *view, UIWindow *win, NSInteger depth, NSInteger *vis
     if (!view || depth > 30 || *visited > 1500) return;
     *visited += 1;
     CGSize size = view.bounds.size;
-    if (size.width > 240 && fabs(size.width - size.height) < 6 && view != gOverlay) {
+    if (size.width > 280 && size.width < win.bounds.size.width - 20 && fabs(size.width - size.height) < 6 && view != gOverlay) {
         CGRect box = [view convertRect:view.bounds toView:nil];
-        if (box.origin.y > 60 && box.origin.y < win.bounds.size.height * 0.45 &&
+        if (box.origin.y > 80 && box.origin.y < 200 && box.origin.x > 8 && box.origin.x < 60 &&
             box.size.width > gBestBox.size.width) {
             gBestBox = box;
             gBestWindow = view.window;
@@ -241,10 +248,13 @@ static void CCCSweep(void) {
     if (!win) return;
     gSweepCustom = gCurrentSongKey ? CCCImageForKey(gCurrentSongKey) : nil;
     if (!gSweepCustom) { gOverlay.hidden = YES; return; }
-    gBestBox = CGRectMake(0,0,0,0);
+    gBestBox = CGRectMake(0,0,0,0); gBestWindow = nil;
     NSInteger visited = 0;
-    CCCWalk(win, win, 0, &visited);
-    if (gBestBox.size.width < 240) { gOverlay.hidden = YES; return; }
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        for (UIWindow *w in ((UIWindowScene *)scene).windows) CCCWalk(w, w, 0, &visited);
+    }
+    if (gBestBox.size.width < 280) { gOverlay.hidden = YES; return; }
     if (!gOverlay) {
         gOverlay = [[UIImageView alloc] init];
         gOverlay.contentMode = UIViewContentModeScaleAspectFill;
@@ -281,7 +291,7 @@ static void ccc_shelf_viewWillAppear(id self, SEL _cmd, BOOL animated) {
         Class rowClass = NSClassFromString(@"CodaShelfRow");
         if (!rowClass) return;
         id row = [[rowClass alloc] init];
-        [row setValue:@"自定义封面  v0.1.9" forKey:@"title"];
+        [row setValue:@"自定义封面  v0.2.0" forKey:@"title"];
         [row setValue:@"长按播放页封面，或点这里更换当前歌曲封面" forKey:@"detail"];
         [row setValue:@"garynana/coda-custom-cover" forKey:@"repoKey"];
         NSMutableArray *newSections = [sections mutableCopy];
