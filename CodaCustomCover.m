@@ -8,7 +8,7 @@
 #import <CommonCrypto/CommonDigest.h>
 #import <PhotosUI/PhotosUI.h>
 
-static NSString *CCCVersion = @"0.1.3";
+static NSString *CCCVersion = @"0.1.4-diag";
 static NSString *gCurrentSongKey = nil;
 static NSDictionary *gLastInfo = nil;
 static BOOL gApplying = NO;
@@ -213,8 +213,9 @@ static void CCCSweep(void) {
 __attribute__((constructor))
 static void CCCInit(void) {
     @try {
-        Method m = class_getInstanceMethod(MPNowPlayingInfoCenter.class, @selector(setNowPlayingInfo:));
-        if (m) orig_setNowPlayingInfo = method_setImplementation(m, (IMP)ccc_setNowPlayingInfo);
+        // 诊断版：不 hook setNowPlayingInfo，认歌改读当前 info
+        NSDictionary *cur = [MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo;
+        if (cur) { gCurrentSongKey = [CCCSongKeyFromInfo(cur) copy]; gLastInfo = [cur copy]; }
         dispatch_async(dispatch_get_main_queue(), ^{
             // 长按手势挂在 window 上一次，不巡检找按钮
             for (int i = 0; i < 5; i++) {
