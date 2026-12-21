@@ -8,7 +8,7 @@
 #import <CommonCrypto/CommonDigest.h>
 #import <PhotosUI/PhotosUI.h>
 
-static NSString *CCCVersion = @"0.1.5";
+static NSString *CCCVersion = @"0.1.6";
 static NSString *gCurrentSongKey = nil;
 static NSDictionary *gLastInfo = nil;
 static BOOL gApplying = NO;
@@ -163,9 +163,10 @@ static void CCCShowMenu(void) {
     [top presentViewController:ac animated:YES completion:nil];
 }
 
-@interface CCCGestureTarget : NSObject
+@interface CCCGestureTarget : NSObject <UIGestureRecognizerDelegate>
 @end
 @implementation CCCGestureTarget
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other { return YES; }
 - (void)cccLongPress:(UILongPressGestureRecognizer *)g {
     if (g.state != UIGestureRecognizerStateBegan) return;
     CGPoint pt = [g locationInView:g.view];
@@ -202,6 +203,21 @@ static void CCCSweep(void) {
     if (key && ![key isEqualToString:gCurrentSongKey]) {
         gCurrentSongKey = [key copy]; gLastInfo = [cur copy]; gAppliedKey = nil;
         CCCLog(@"当前歌曲 %@", key);
+    }
+    // 确保每个 window 都有长按手势（播放页可能是新 window）
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        for (UIWindow *w in ((UIWindowScene *)scene).windows) {
+            if (objc_getAssociatedObject(w, kCCCGestureMark)) continue;
+            if (!gGestureTarget) gGestureTarget = [[CCCGestureTarget alloc] init];
+            UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:gGestureTarget action:@selector(cccLongPress:)];
+            lp.minimumPressDuration = 0.45;
+            lp.cancelsTouchesInView = NO;
+            lp.delegate = gGestureTarget;
+            [w addGestureRecognizer:lp];
+            objc_setAssociatedObject(w, kCCCGestureMark, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            CCCLog(@"长按手势已挂 window %@", NSStringFromCGRect(w.bounds));
+        }
     }
     UIImage *custom0 = gCurrentSongKey ? CCCImageForKey(gCurrentSongKey) : nil;
     if (custom0 && cur && ![gAppliedKey isEqualToString:gCurrentSongKey]) {
