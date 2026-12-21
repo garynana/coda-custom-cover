@@ -114,19 +114,18 @@ static NSData *CCCFingerprint(UIImage *img) {
     if (!getProvider || !copyData || !bytePtr || !dataLen) return nil;
     const void *provider = getProvider((__bridge const void *)small.CGImage);
     if (!provider) return nil;
-    CFDataRef data = (CFDataRef)copyData(provider);
+    const void *data = copyData(provider);
     if (!data) return nil;
     long len = dataLen(data);
     const unsigned char *bytes = bytePtr(data);
     NSMutableData *gray = [NSMutableData dataWithLength:256];
     unsigned char *out = gray.mutableBytes;
     long px = len / 256;
-    if (px < 3) { CFRelease(data); return nil; }
+    if (px < 3) return nil;
     for (int i = 0; i < 256; i++) {
         const unsigned char *pxl = bytes + i * px;
         out[i] = (unsigned char)((pxl[0] + pxl[1] + pxl[2]) / 3);
     }
-    CFRelease(data);
     return gray;
 }
 static double CCCFingerprintDiff(NSData *a, NSData *b) {
