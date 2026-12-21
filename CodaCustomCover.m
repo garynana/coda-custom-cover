@@ -1,0 +1,231 @@
+// CodaCustomCover v0.1.0
+// 长按播放页右上角「…」按钮 → 更换/恢复自定义封面（按单曲生效）
+// 播放页大封面 + 锁屏/灵动岛 artwork 同步替换。
+#import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
+#import <MediaPlayer/MediaPlayer.h>
+#import <objc/runtime.h>
+#import <CommonCrypto/CommonDigest.h>
+#import <PhotosUI/PhotosUI.h>
+
+static NSString *CCCVersion = @"0.1.0";
+static NSString *gCurrentSongKey = nil;
+static NSDictionary *gLastInfo = nil;
+static BOOL gApplying = NO;
+static void *kCCCGestureMark = &kCCCGestureMark;
+static void *kCCCReplacedMark = &kCCCReplacedMark;
+
+static NSString *CCCMD5(NSString *s) {
+    const char *c = [s UTF8String];
+    unsigned char d[CC_MD5_DIGEST_LENGTH];
+    CC_MD5(c, (CC_LONG)strlen(c), d);
+    NSMutableString *out = [NSMutableString string];
+    for (int i = 0; i < CC_MD5_DIGEST_LENGTH; i++) [out appendFormat:@"%02x", d[i]];
+    return out;
+}
+static NSString *CCCDir(void) {
+    NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
+    NSString *dir = [docs stringByAppendingPathComponent:@"CustomCovers"];
+    [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    return dir;
+}
+static NSString *CCCPathForKey(NSString *key) {
+    if (key.length == 0) return nil;
+    return [CCCDir() stringByAppendingPathComponent:[CCCMD5(key) stringByAppendingString:@".jpg"]];
+}
+static UIImage *CCCImageForKey(NSString *key) {
+    NSString *p = CCCPathForKey(key);
+    if (!p || ![[NSFileManager defaultManager] fileExistsAtPath:p]) return nil;
+    return [UIImage imageWithContentsOfFile:p];
+}
+static void CCCLog(NSString *fmt, ...) {
+    va_list ap; va_start(ap, fmt);
+    NSString *msg = [[NSString alloc] initWithFormat:fmt arguments:ap];
+    va_end(ap);
+    NSLog(@"[CodaCustomCover] %@", msg);
+    NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
+    NSString *path = [docs stringByAppendingPathComponent:@"CodaCustomCoverLog.txt"];
+    NSString *line = [NSString stringWithFormat:@"%@ %@\n", [NSDate date], msg];
+    NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
+    if (!fh) { [line writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil]; return; }
+    [fh seekToEndOfFile]; [fh writeData:[line dataUsingEncoding:NSUTF8StringEncoding]]; [fh closeFile];
+}
+
+#pragma mark - 认歌
+static NSString *CCCSongKeyFromInfo(NSDictionary *info) {
+    NSString *title = [info[MPMediaItemPropertyTitle] isKindOfClass:NSString.class] ? info[MPMediaItemPropertyTitle] : @"";
+    NSString *artist = [info[MPMediaItemPropertyArtist] isKindOfClass:NSString.class] ? info[MPMediaItemPropertyArtist] : @"";
+    NSString *song = title, *singer = artist;
+    NSRange r = [artist rangeOfString:@" · "];
+    if (r.location != NSNotFound) {
+        song = [[artist substringToIndex:r.location] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+        singer = [[artist substringFromIndex:r.location + r.length] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    }
+    if (song.length == 0) return nil;
+    return [NSString stringWithFormat:@"%@|%@", song, singer];
+}
+
+#pragma mark - 锁屏替换
+static IMP orig_setNowPlayingInfo = NULL;
+static void ccc_setNowPlayingInfo(id self, SEL _cmd, NSDictionary *info) {
+    if (![info isKindOfClass:NSDictionary.class] || gApplying) {
+        if (orig_setNowPlayingInfo) ((void (*)(id, SEL, NSDictionary *))orig_setNowPlayingInfo)(self, _cmd, info);
+        return;
+    }
+    NSString *key = CCCSongKeyFromInfo(info);
+    if (key) { gCurrentSongKey = [key copy]; gLastInfo = [info copy]; }
+    NSMutableDictionary *mod = [info mutableCopy];
+    UIImage *custom = key ? CCCImageForKey(key) : nil;
+    if (custom) {
+        mod[MPMediaItemPropertyArtwork] = [[MPMediaItemArtwork alloc] initWithBoundsSize:custom.size requestHandler:^UIImage * _Nonnull(CGSize s) { return custom; }];
+        [mod removeObjectForKey:@"MPNowPlayingInfoProperty3x4AnimatedArtwork"];
+        [mod removeObjectForKey:@"MPNowPlayingInfoProperty1x1AnimatedArtwork"];
+    }
+    if (orig_setNowPlayingInfo) ((void (*)(id, SEL, NSDictionary *))orig_setNowPlayingInfo)(self, _cmd, mod);
+}
+static void CCCRefreshNowPlaying(void) {
+    if (!gLastInfo) return;
+    gApplying = NO;
+    [MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo = gLastInfo;
+}
+
+#pragma mark - 选图
+@interface CCCPickerDelegate : NSObject <PHPickerViewControllerDelegate>
+@end
+@implementation CCCPickerDelegate
+- (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
+    [picker dismissViewControllerAnimated:YES completion:nil];
+    PHPickerResult *r = results.firstObject;
+    if (!r || !gCurrentSongKey) return;
+    NSString *key = [gCurrentSongKey copy];
+    [r.itemProvider loadObjectOfClass:UIImage.class completionHandler:^(id<NSItemProviderReading> obj, NSError *err) {
+        if (![obj isKindOfClass:UIImage.class]) return;
+        UIImage *img = (UIImage *)obj;
+        // 居中裁方，限 1200px
+        CGFloat side = MIN(img.size.width, img.size.height);
+        CGRect crop = CGRectMake((img.size.width - side) / 2, (img.size.height - side) / 2, side, side);
+        CGImageRef cg = CGImageCreateWithImageInRect(img.CGImage, crop);
+        UIImage *square = cg ? [UIImage imageWithCGImage:cg scale:img.scale orientation:img.imageOrientation] : img;
+        if (cg) CGImageRelease(cg);
+        CGFloat out = MIN(side * img.scale, 1200.0);
+        UIGraphicsBeginImageContextWithOptions(CGSizeMake(out, out), YES, 1.0);
+        [square drawInRect:CGRectMake(0, 0, out, out)];
+        UIImage *final = UIGraphicsGetImageFromCurrentImageContext();
+        UIGraphicsEndImageContext();
+        NSData *jpg = UIImageJPEGRepresentation(final, 0.92);
+        [jpg writeToFile:CCCPathForKey(key) atomically:YES];
+        CCCLog(@"已保存自定义封面 %@ (%lu KB)", key, (unsigned long)jpg.length / 1024);
+        dispatch_async(dispatch_get_main_queue(), ^{ CCCRefreshNowPlaying(); });
+    }];
+}
+@end
+static CCCPickerDelegate *gPickerDelegate = nil;
+
+static UIViewController *CCCTopVC(void) {
+    UIWindow *win = nil;
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        for (UIWindow *w in ((UIWindowScene *)scene).windows) if (w.isKeyWindow) win = w;
+    }
+    UIViewController *vc = win.rootViewController;
+    while (vc.presentedViewController) vc = vc.presentedViewController;
+    return vc;
+}
+
+static void CCCShowMenu(void) {
+    if (!gCurrentSongKey) { CCCLog(@"无当前歌曲，忽略长按"); return; }
+    NSString *key = [gCurrentSongKey copy];
+    BOOL has = CCCImageForKey(key) != nil;
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"自定义封面"
+        message:[key stringByReplacingOccurrencesOfString:@"|" withString:@" · "]
+        preferredStyle:UIAlertControllerStyleActionSheet];
+    [ac addAction:[UIAlertAction actionWithTitle:@"更换自定义封面" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        PHPickerConfiguration *cfg = [[PHPickerConfiguration alloc] init];
+        cfg.selectionLimit = 1;
+        cfg.filter = [PHPickerFilter imagesFilter];
+        PHPickerViewController *picker = [[PHPickerViewController alloc] initWithConfiguration:cfg];
+        if (!gPickerDelegate) gPickerDelegate = [[CCCPickerDelegate alloc] init];
+        picker.delegate = gPickerDelegate;
+        [CCCTopVC() presentViewController:picker animated:YES completion:nil];
+    }]];
+    if (has) {
+        [ac addAction:[UIAlertAction actionWithTitle:@"恢复原封面" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+            [[NSFileManager defaultManager] removeItemAtPath:CCCPathForKey(key) error:nil];
+            CCCLog(@"已恢复原封面 %@", key);
+            CCCRefreshNowPlaying();
+        }]];
+    }
+    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    UIViewController *top = CCCTopVC();
+    ac.popoverPresentationController.sourceView = top.view;
+    ac.popoverPresentationController.sourceRect = CGRectMake(top.view.bounds.size.width - 60, 80, 44, 44);
+    [top presentViewController:ac animated:YES completion:nil];
+}
+
+@interface CCCGestureTarget : NSObject
+@end
+@implementation CCCGestureTarget
+- (void)cccLongPress:(UILongPressGestureRecognizer *)g {
+    if (g.state == UIGestureRecognizerStateBegan) CCCShowMenu();
+}
+@end
+static CCCGestureTarget *gGestureTarget = nil;
+
+#pragma mark - 巡检：挂长按 + 换播放页封面
+static void CCCWalk(UIView *view, UIWindow *win, NSInteger depth, NSInteger *visited) {
+    if (!view || depth > 40 || *visited > 3000) return;
+    *visited += 1;
+    CGRect box = [view convertRect:view.bounds toView:nil];
+    // 「…」按钮：无障碍标签「更多操作」，尺寸约 40-44
+    if ([view.accessibilityLabel isEqualToString:@"更多操作"] &&
+        view.bounds.size.width >= 30 && view.bounds.size.width <= 60 &&
+        !objc_getAssociatedObject(view, kCCCGestureMark)) {
+        if (!gGestureTarget) gGestureTarget = [[CCCGestureTarget alloc] init];
+        UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:gGestureTarget action:@selector(cccLongPress:)];
+        lp.minimumPressDuration = 0.45;
+        [view addGestureRecognizer:lp];
+        objc_setAssociatedObject(view, kCCCGestureMark, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        CCCLog(@"已给「…」按钮挂长按 frame=%@", NSStringFromCGRect(box));
+    }
+    // 播放页大封面：大尺寸近方形且 layer 有图
+    UIImage *custom = gCurrentSongKey ? CCCImageForKey(gCurrentSongKey) : nil;
+    if (custom && view.bounds.size.width > 200 &&
+        fabs(view.bounds.size.width - view.bounds.size.height) < 4 &&
+        CGRectGetMinY(box) < win.bounds.size.height * 0.6 &&
+        view.layer.contents != nil) {
+        id cur = view.layer.contents;
+        if (cur != (id)custom.CGImage) {
+            view.layer.contents = (id)custom.CGImage;
+            view.layer.contentsGravity = kCAGravityResizeAspectFill;
+            objc_setAssociatedObject(view, kCCCReplacedMark, gCurrentSongKey, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+    }
+    for (UIView *child in view.subviews) CCCWalk(child, win, depth + 1, visited);
+}
+static void CCCSweep(void) {
+    if (!NSThread.isMainThread) return;
+    UIWindow *win = nil;
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        for (UIWindow *w in ((UIWindowScene *)scene).windows) if (w.isKeyWindow) win = w;
+    }
+    if (!win) return;
+    NSInteger visited = 0;
+    CCCWalk(win, win, 0, &visited);
+}
+
+#pragma mark - 入口
+__attribute__((constructor))
+static void CCCInit(void) {
+    @try {
+        Method m = class_getInstanceMethod(MPNowPlayingInfoCenter.class, @selector(setNowPlayingInfo:));
+        if (m) orig_setNowPlayingInfo = method_setImplementation(m, (IMP)ccc_setNowPlayingInfo);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            NSTimer *t = [NSTimer scheduledTimerWithTimeInterval:0.6 repeats:YES block:^(NSTimer *timer) {
+                @try { CCCSweep(); } @catch (__unused NSException *e) {}
+            }];
+            [NSRunLoop.mainRunLoop addTimer:t forMode:NSRunLoopCommonModes];
+        });
+        CCCLog(@"=== 插件初始化成功 CodaVer|CustomCover|%@ ===", CCCVersion);
+    } @catch (__unused NSException *e) {}
+}
