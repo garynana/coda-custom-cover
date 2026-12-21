@@ -8,7 +8,7 @@
 #import <CommonCrypto/CommonDigest.h>
 #import <PhotosUI/PhotosUI.h>
 
-static NSString *CCCVersion = @"0.1.6";
+static NSString *CCCVersion = @"0.1.7";
 static NSString *gCurrentSongKey = nil;
 static NSDictionary *gLastInfo = nil;
 static BOOL gApplying = NO;
@@ -158,8 +158,10 @@ static void CCCShowMenu(void) {
     }
     [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     UIViewController *top = CCCTopVC();
-    ac.popoverPresentationController.sourceView = top.view;
-    ac.popoverPresentationController.sourceRect = CGRectMake(top.view.bounds.size.width - 60, 80, 44, 44);
+    if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad) {
+        ac.popoverPresentationController.sourceView = top.view;
+        ac.popoverPresentationController.sourceRect = CGRectMake(top.view.bounds.size.width - 60, 80, 44, 44);
+    }
     [top presentViewController:ac animated:YES completion:nil];
 }
 
@@ -212,7 +214,7 @@ static void CCCSweep(void) {
             if (!gGestureTarget) gGestureTarget = [[CCCGestureTarget alloc] init];
             UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:gGestureTarget action:@selector(cccLongPress:)];
             lp.minimumPressDuration = 0.45;
-            lp.cancelsTouchesInView = NO;
+            lp.cancelsTouchesInView = YES;
             lp.delegate = gGestureTarget;
             [w addGestureRecognizer:lp];
             objc_setAssociatedObject(w, kCCCGestureMark, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -240,6 +242,57 @@ static void CCCSweep(void) {
     CCCWalk(win, win, 0, &visited);
 }
 
+
+#pragma mark - 插件收纳入口
+static IMP orig_shelf_viewWillAppear = NULL;
+static IMP orig_shelf_didSelect = NULL;
+static void ccc_shelf_viewWillAppear(id self, SEL _cmd, BOOL animated) {
+    if (orig_shelf_viewWillAppear) ((void (*)(id, SEL, BOOL))orig_shelf_viewWillAppear)(self, _cmd, animated);
+    @try {
+        NSArray *sections = [self valueForKey:@"sections"];
+        if (![sections isKindOfClass:NSArray.class] || sections.count == 0) return;
+        for (NSArray *rows in sections) for (id row in rows) {
+            NSString *t = [row valueForKey:@"title"];
+            if ([t isKindOfClass:NSString.class] && [t containsString:@"自定义封面"]) return;
+        }
+        Class rowClass = NSClassFromString(@"CodaShelfRow");
+        if (!rowClass) return;
+        id row = [[rowClass alloc] init];
+        [row setValue:@"自定义封面  v0.1.7" forKey:@"title"];
+        [row setValue:@"长按播放页封面，或点这里更换当前歌曲封面" forKey:@"detail"];
+        [row setValue:@"garynana/coda-custom-cover" forKey:@"repoKey"];
+        NSMutableArray *newSections = [sections mutableCopy];
+        NSMutableArray *first = [newSections[0] mutableCopy];
+        [first addObject:row];
+        newSections[0] = [first copy];
+        [self setValue:[newSections copy] forKey:@"sections"];
+        [[self valueForKey:@"tableView"] reloadData];
+    } @catch (__unused NSException *e) {}
+}
+static void ccc_shelf_didSelect(id self, SEL _cmd, UITableView *tableView, NSIndexPath *indexPath) {
+    @try {
+        UITableViewCell *cell = [tableView cellForRowAtIndexPath:indexPath];
+        if ([cell.textLabel.text containsString:@"自定义封面"]) {
+            [tableView deselectRowAtIndexPath:indexPath animated:YES];
+            CCCShowMenu();
+            return;
+        }
+    } @catch (__unused NSException *e) {}
+    if (orig_shelf_didSelect) ((void (*)(id, SEL, UITableView *, NSIndexPath *))orig_shelf_didSelect)(self, _cmd, tableView, indexPath);
+}
+static void CCCInstallShelfHook(void) {
+    static BOOL installed = NO;
+    if (installed) return;
+    Class cls = NSClassFromString(@"CodaShelfListVC");
+    if (!cls) return;
+    Method m1 = class_getInstanceMethod(cls, @selector(viewWillAppear:));
+    Method m2 = class_getInstanceMethod(cls, @selector(tableView:didSelectRowAtIndexPath:));
+    if (!m1 || !m2) return;
+    orig_shelf_viewWillAppear = method_setImplementation(m1, (IMP)ccc_shelf_viewWillAppear);
+    orig_shelf_didSelect = method_setImplementation(m2, (IMP)ccc_shelf_didSelect);
+    installed = YES;
+}
+
 #pragma mark - 入口
 __attribute__((constructor))
 static void CCCInit(void) {
@@ -262,7 +315,7 @@ static void CCCInit(void) {
                     if (!gGestureTarget) gGestureTarget = [[CCCGestureTarget alloc] init];
                     UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:gGestureTarget action:@selector(cccLongPress:)];
                     lp.minimumPressDuration = 0.45;
-                    lp.cancelsTouchesInView = NO;
+                    lp.cancelsTouchesInView = YES;
                     [win addGestureRecognizer:lp];
                     installed = YES;
                     CCCLog(@"长按手势已挂到 window");
@@ -273,6 +326,7 @@ static void CCCInit(void) {
             }];
             [NSRunLoop.mainRunLoop addTimer:t forMode:NSRunLoopCommonModes];
         });
+        CCCInstallShelfHook();
         CCCLog(@"=== 插件初始化成功 CodaVer|CustomCover|%@ ===", CCCVersion);
     } @catch (__unused NSException *e) {}
 }
