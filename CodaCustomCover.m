@@ -112,7 +112,7 @@ static NSData *CCCFingerprint(UIImage *img) {
     CFDataGetBytePtrFn bytePtr = (CFDataGetBytePtrFn)dlsym(RTLD_DEFAULT, "CFDataGetBytePtr");
     CFDataGetLengthFn dataLen = (CFDataGetLengthFn)dlsym(RTLD_DEFAULT, "CFDataGetLength");
     if (!getProvider || !copyData || !bytePtr || !dataLen) return nil;
-    const void *provider = getProvider((__bridge const void *)small.CGImage);
+    const void *provider = getProvider((const void *)small.CGImage);
     if (!provider) return nil;
     const void *data = copyData(provider);
     if (!data) return nil;
