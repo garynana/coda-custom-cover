@@ -8,7 +8,7 @@
 #import <CommonCrypto/CommonDigest.h>
 #import <PhotosUI/PhotosUI.h>
 
-static NSString *CCCVersion = @"0.3.1";
+static NSString *CCCVersion = @"0.3.2";
 static NSString *gCurrentSongKey = nil;
 static NSDictionary *gLastInfo = nil;
 static BOOL gApplying = NO;
@@ -146,13 +146,17 @@ static void CCCApplyToCache(NSString *key, UIImage *custom, UIImage *original) {
         NSString *dir = CCCImageCacheDir();
         NSArray *all = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:dir error:nil];
         // 只扫最近修改的 150 个（当前封面刚被播放器读过，mtime 最新），避免全量解码卡死
+        CCCLog(@"缓存替换开始 %@ 共 %lu 个文件", key, (unsigned long)all.count);
+        NSMutableDictionary *dates = [NSMutableDictionary dictionary];
+        for (NSString *name in all) {
+            NSDate *d = [[NSFileManager defaultManager] attributesOfItemAtPath:[dir stringByAppendingPathComponent:name] error:nil][NSFileModificationDate];
+            dates[name] = d ?: [NSDate distantPast];
+        }
         NSArray *sorted = [all sortedArrayUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
-            NSDate *da = [[NSFileManager defaultManager] attributesOfItemAtPath:[dir stringByAppendingPathComponent:a] error:nil][NSFileModificationDate];
-            NSDate *db = [[NSFileManager defaultManager] attributesOfItemAtPath:[dir stringByAppendingPathComponent:b] error:nil][NSFileModificationDate];
-            return [db compare:da ?: [NSDate distantPast]];
+            return [dates[b] compare:dates[a]];
         }];
         NSArray *files = [sorted subarrayWithRange:NSMakeRange(0, MIN((NSUInteger)150, sorted.count))];
-        CCCLog(@"缓存替换开始 %@ 扫描 %lu/%lu", key, (unsigned long)files.count, (unsigned long)all.count);
+        CCCLog(@"缓存替换扫描 %lu 个", (unsigned long)files.count);
         NSData *jpg = UIImageJPEGRepresentation(custom, 0.92);
         NSString *backupDir = [CCCDir() stringByAppendingPathComponent:@"backup"];
         [[NSFileManager defaultManager] createDirectoryAtPath:backupDir withIntermediateDirectories:YES attributes:nil error:nil];
@@ -372,7 +376,7 @@ static void ccc_shelf_viewWillAppear(id self, SEL _cmd, BOOL animated) {
         Class rowClass = NSClassFromString(@"CodaShelfRow");
         if (!rowClass) return;
         id row = [[rowClass alloc] init];
-        [row setValue:@"自定义封面  v0.3.1" forKey:@"title"];
+        [row setValue:@"自定义封面  v0.3.2" forKey:@"title"];
         [row setValue:@"长按播放页封面，或点这里更换当前歌曲封面" forKey:@"detail"];
         [row setValue:@"garynana/coda-custom-cover" forKey:@"repoKey"];
         NSMutableArray *newSections = [sections mutableCopy];
