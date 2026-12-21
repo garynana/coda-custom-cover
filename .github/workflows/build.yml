@@ -1,0 +1,22 @@
+name: Build CodaCustomCover Dylib
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile
+        run: |
+          xcrun -sdk iphoneos clang -arch arm64 -shared -fobjc-arc \
+            -miphoneos-version-min=16.0 \
+            -install_name @executable_path/CodaCustomCover.dylib \
+            -framework Foundation -framework UIKit -framework MediaPlayer -framework PhotosUI \
+            CodaCustomCover.m -o CodaCustomCover.dylib
+          file CodaCustomCover.dylib
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CodaCustomCover-v0.1.0.${{ github.run_number }}
+          path: CodaCustomCover.dylib
