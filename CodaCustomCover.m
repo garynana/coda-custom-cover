@@ -8,10 +8,11 @@
 #import <CommonCrypto/CommonDigest.h>
 #import <PhotosUI/PhotosUI.h>
 
-static NSString *CCCVersion = @"0.1.4-diag";
+static NSString *CCCVersion = @"0.1.5";
 static NSString *gCurrentSongKey = nil;
 static NSDictionary *gLastInfo = nil;
 static BOOL gApplying = NO;
+static NSString *gAppliedKey = nil;
 static void *kCCCGestureMark = &kCCCGestureMark;
 static void *kCCCReplacedMark = &kCCCReplacedMark;
 
@@ -89,11 +90,7 @@ static void ccc_setNowPlayingInfo(id self, SEL _cmd, NSDictionary *info) {
     }
     if (orig_setNowPlayingInfo) ((void (*)(id, SEL, NSDictionary *))orig_setNowPlayingInfo)(self, _cmd, mod);
 }
-static void CCCRefreshNowPlaying(void) {
-    if (!gLastInfo) return;
-    gApplying = NO;
-    [MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo = gLastInfo;
-}
+static void CCCRefreshNowPlaying(void) { gAppliedKey = nil; }
 
 #pragma mark - 选图
 @interface CCCPickerDelegate : NSObject <PHPickerViewControllerDelegate>
@@ -173,8 +170,10 @@ static void CCCShowMenu(void) {
     if (g.state != UIGestureRecognizerStateBegan) return;
     CGPoint pt = [g locationInView:g.view];
     CGFloat w = g.view.bounds.size.width;
-    // 只认右上角「…」区域
-    if (pt.x > w - 84 && pt.y > 36 && pt.y < 170) CCCShowMenu();
+    CGFloat h = g.view.bounds.size.height;
+    BOOL onEllipsis = pt.x > w - 90 && pt.y > h * 0.50 && pt.y < h * 0.70;
+    BOOL onCover = pt.y > 110 && pt.y < h * 0.52 && pt.x > 24 && pt.x < w - 24;
+    if (onEllipsis || onCover) CCCShowMenu();
 }
 @end
 static CCCGestureTarget *gGestureTarget = nil;
@@ -197,6 +196,22 @@ static void CCCWalk(UIView *view, UIWindow *win, NSInteger depth, NSInteger *vis
 }
 static void CCCSweep(void) {
     if (!NSThread.isMainThread) return;
+    // 不 hook，轮询当前歌曲（hook 与歌词/动态封面冲突会卡死播放页）
+    NSDictionary *cur = [MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo;
+    NSString *key = cur ? CCCSongKeyFromInfo(cur) : nil;
+    if (key && ![key isEqualToString:gCurrentSongKey]) {
+        gCurrentSongKey = [key copy]; gLastInfo = [cur copy]; gAppliedKey = nil;
+        CCCLog(@"当前歌曲 %@", key);
+    }
+    UIImage *custom0 = gCurrentSongKey ? CCCImageForKey(gCurrentSongKey) : nil;
+    if (custom0 && cur && ![gAppliedKey isEqualToString:gCurrentSongKey]) {
+        NSMutableDictionary *mod = [cur mutableCopy];
+        mod[MPMediaItemPropertyArtwork] = [[MPMediaItemArtwork alloc] initWithBoundsSize:custom0.size requestHandler:^UIImage * _Nonnull(CGSize sz) { return custom0; }];
+        [mod removeObjectForKey:@"MPNowPlayingInfoProperty3x4AnimatedArtwork"];
+        [MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo = mod;
+        gAppliedKey = [gCurrentSongKey copy];
+        CCCLog(@"锁屏封面已替换 %@", gCurrentSongKey);
+    }
     UIWindow *win = nil;
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
         if (![scene isKindOfClass:UIWindowScene.class]) continue;
