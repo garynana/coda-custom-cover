@@ -103,13 +103,11 @@ static void CCCRefreshNowPlaying(void) {
         UIImage *img = (UIImage *)obj;
         // 居中裁方，限 1200px
         CGFloat side = MIN(img.size.width, img.size.height);
-        CGRect crop = CGRectMake((img.size.width - side) / 2, (img.size.height - side) / 2, side, side);
-        CGImageRef cg = CGImageCreateWithImageInRect(img.CGImage, crop);
-        UIImage *square = cg ? [UIImage imageWithCGImage:cg scale:img.scale orientation:img.imageOrientation] : img;
-        if (cg) CGImageRelease(cg);
         CGFloat out = MIN(side * img.scale, 1200.0);
+        CGFloat scale = out / side;
         UIGraphicsBeginImageContextWithOptions(CGSizeMake(out, out), YES, 1.0);
-        [square drawInRect:CGRectMake(0, 0, out, out)];
+        [img drawInRect:CGRectMake(-(img.size.width - side) / 2 * scale, -(img.size.height - side) / 2 * scale,
+                                   img.size.width * scale, img.size.height * scale)];
         UIImage *final = UIGraphicsGetImageFromCurrentImageContext();
         UIGraphicsEndImageContext();
         NSData *jpg = UIImageJPEGRepresentation(final, 0.92);
@@ -191,12 +189,12 @@ static void CCCWalk(UIView *view, UIWindow *win, NSInteger depth, NSInteger *vis
     UIImage *custom = gCurrentSongKey ? CCCImageForKey(gCurrentSongKey) : nil;
     if (custom && view.bounds.size.width > 200 &&
         fabs(view.bounds.size.width - view.bounds.size.height) < 4 &&
-        CGRectGetMinY(box) < win.bounds.size.height * 0.6 &&
+        box.origin.y < win.bounds.size.height * 0.6 &&
         view.layer.contents != nil) {
         id cur = view.layer.contents;
         if (cur != (id)custom.CGImage) {
             view.layer.contents = (id)custom.CGImage;
-            view.layer.contentsGravity = kCAGravityResizeAspectFill;
+            view.layer.contentsGravity = @"resizeAspectFill";
             objc_setAssociatedObject(view, kCCCReplacedMark, gCurrentSongKey, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
     }
